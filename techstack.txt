@@ -1,0 +1,106 @@
+========================================================================
+                      EVALION - AI PROCTORING SYSTEM
+                         TECHNICAL STACK & FLOW
+========================================================================
+
+1. OVERVIEW
+------------------------------------------------------------------------
+Evalion is a full-stack, AI-powered online examination and proctoring platform. 
+It uses on-device computer vision models (face detection, object detection) 
+along with secondary mobile camera stream alignment to detect academic 
+dishonesty in real-time, generate alerts, log violations, and deliver comprehensive
+performance analytics reports to teachers.
+
+2. SYSTEM ARCHITECTURE
+------------------------------------------------------------------------
+The system follows a standard MERN-like architecture with a React-based client, 
+an Express/Node.js API, MongoDB database, real-time WebSocket coordination, 
+and browser-based machine learning runtimes.
+
+       +-------------------------------------------------------+
+       |                     FRONTEND CLIENT                   |
+       |  (React, MUI, Monaco Editor, tfjs, ApexCharts, jsPDF) |
+       +-----------+-------------------------------+-----------+
+                   |                               |
+        REST APIs  |                     WebSockets| (Real-time Video
+        (HTTP/JSON)|                     (socket.io)  detection/pairing)
+                   v                               v
+       +-----------+-------------------------------+-----------+
+       |                     BACKEND SERVER                    |
+       |    (Node.js, Express, Socket.IO, Child Execution)     |
+       +---------------------------+---------------------------+
+                                   |
+                   Mongoose / Atlas| (Data persistence)
+                                   v
+                       +-----------+-----------+
+                       |   MONGODB DATABASE    |
+                       | (Users, Exams,        |
+                       |  Results, Cheat Logs) |
+                       +-----------------------+
+
+3. DETAILED TECH STACK & LIBRARIES
+------------------------------------------------------------------------
+
+FRONTEND (Client-Side)
+--------------------------------------------------------
+- Core Library: React (v18.2.0)
+- State Management: Redux Toolkit (@reduxjs/toolkit) & React Redux (RTK Query is used for API requests)
+- Routing: React Router DOM (v6.12.1)
+- UI & Styling: Material UI (MUI v5) components, icons, and theme elements.
+- Code Editor: Monaco Editor (@monaco-editor/react) for the student programming section.
+- Real-time Communications: Socket.IO Client (socket.io-client) for coordinating laptop-to-mobile pairings.
+- Browser-Based AI/ML Models:
+  * TensorFlow.js (@tensorflow/tfjs): Engine for running client-side computer vision models.
+  * COCO-SSD Model (@tensorflow-models/coco-ssd): Pre-trained object detection model utilized on-device to flag prohibited items (cell phones, secondary screens, books, etc.).
+  * Face-API.js (@vladmandic/face-api): Extracts facial landmarks and computes 128-dimensional face descriptors to perform face verification and detect anomalies (no face present, multiple faces).
+- Camera Capture: react-webcam
+- Media Hosting: Uploadcare (@uploadcare/upload-client) for capturing violating screenshots and uploading them directly to the Uploadcare CDN.
+- Charting & Statistics: ApexCharts & react-apexcharts (used in the Teacher Dashboard for average scores, score ranges, and proctoring flag analytics).
+- PDF Generation: jsPDF (used in the Teacher Dashboard to generate comprehensive PDF proctoring reports with student metrics, scores, logs, and screenshots).
+- Forms & Validation: Formik, Yup
+
+BACKEND (Server-Side)
+--------------------------------------------------------
+- Runtime environment: Node.js
+- Framework: Express.js (express)
+- Real-time Communication Server: Socket.IO (socket.io) handles room connections (session IDs) linking the laptop test instance and the mobile proctoring stream.
+- Security & Utilities: jsonwebtoken (JWT authentication), bcryptjs (password hashing), cookie-parser (secure cookie-based sessions), cors, dotenv.
+- Database: MongoDB (hosted via Atlas or local) with Mongoose ORM.
+- Code Compilation/Runner: Custom runner executing students' code using Node.js child processes (`exec` from `child_process`) that writes scripts locally and runs Python, Java, or JavaScript codes in real-time.
+
+4. LOGICAL AND DATA FLOWS
+------------------------------------------------------------------------
+
+A. EXAM ASSIGNMENT & FLOW
+  1. Teacher creates an exam and assigns specific student emails with attempt limits (defaulting to 1).
+  2. Student logs in and fetches assigned exams.
+  3. Student enters instructions page where the system checks their attempt history count from previous Results.
+  4. Student scans a QR code to pair their mobile device with the laptop exam.
+  5. Student undergoes face verification (matches current face descriptor with their profile descriptor stored in MongoDB).
+  6. Student takes the exam (MCQ first, followed by a Coding assignment).
+  7. If they switch tabs/minimize the test, ProctoringEnforcer immediately logs it.
+  8. Once the student completes the MCQ exam, a POST is sent to `/api/users/results` to compute marks and create the Result document.
+  9. The student writes and runs code inside the Monaco editor.
+ 10. When the student submits the code, the backend runs it through child process execution, records test outcomes, and flags the Result.
+
+B. AI PROCTORING & ALERTS FLOW
+  1. During the exam, TensorFlow.js models run on the web-cam video stream every few seconds.
+  2. The mobile phone web camera acts as a secondary view and transmits detections in real-time to the laptop using socket.io.
+  3. When an anomaly is detected (e.g. `cellPhone` detected, `multipleFace` detected, `noFace` detected):
+     a. A screenshot is captured from the video element.
+     b. The screenshot is uploaded asynchronously to Uploadcare CDN.
+     c. The cheatingLog state is updated, incrementing the respective flag count and appending the screenshot URL.
+  4. On final exam submission, the compiled cheating log payload is posted to `/api/users/cheatingLogs`, storing the count statistics and CDN screenshot URLs in MongoDB.
+
+C. TEACHER DASHBOARD & REPORT GENERATION FLOW
+  1. Teacher accesses `/dashboard`, triggering `useGetExamsQuery` and `useGetAllResultsQuery`.
+  2. The system fetches student attempts and aggregates cheating violations.
+  3. Interactive score charts and proctoring logs breakdown charts are plotted using ApexCharts.
+  4. Teacher selects an exam to view the submissions grid or cheating screenshots.
+  5. Teacher clicks "Report" for a student:
+     a. The dashboard queries the student's specific cheating log by email.
+     b. The system downloads the cheating screenshots from Uploadcare CDN.
+     c. The screenshots are converted into base64 strings.
+     d. jsPDF compiles the student name, score details, tab switch logs, flag counts, and embeds the screenshots.
+     e. A formatted PDF report is downloaded locally.
+========================================================================
