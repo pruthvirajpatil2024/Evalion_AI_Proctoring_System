@@ -5,6 +5,7 @@ import * as tf from '@tensorflow/tfjs';
 import * as cocossd from '@tensorflow-models/coco-ssd';
 import { Box, Card, CardContent, Typography, CircularProgress, Button, Grid, Paper, Alert } from '@mui/material';
 import { MobileFriendlyOutlined } from '@mui/icons-material';
+import { getSocketHost } from 'src/utils/socketHost';
 
 export default function MobileProctor() {
   const { sessionId } = useParams();
@@ -24,7 +25,7 @@ export default function MobileProctor() {
   // 1. Setup Socket.IO connection
   useEffect(() => {
     // Connect to backend Socket.IO server running on port 5000 of the same host
-    const socketHost = `http://${window.location.hostname}:5000`;
+    const socketHost = getSocketHost();
     console.log('Connecting to socket server at:', socketHost);
     
     const socketInstance = io(socketHost, {

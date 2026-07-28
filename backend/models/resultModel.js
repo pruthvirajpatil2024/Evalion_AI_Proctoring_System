@@ -38,6 +38,10 @@ const resultSchema = mongoose.Schema(
       type: Number,
       default: 0,
     },
+    maxMarks: {
+      type: Number,
+      default: 0,
+    },
     feedback: {
       type: String,
       default: "",

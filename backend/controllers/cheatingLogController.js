@@ -13,10 +13,14 @@ const saveCheatingLog = asyncHandler(async (req, res) => {
     prohibitedObjectCount,
     tabSwitchCount,
     screenshotAttemptCount,
+    identityMismatchCount,
+    screenShareViolationCount,
+    screenShareGranted,
     examId,
     username,
     email,
     screenshots,
+    resultId,
   } = req.body;
 
   console.log("Received cheating log data:", {
@@ -26,10 +30,14 @@ const saveCheatingLog = asyncHandler(async (req, res) => {
     prohibitedObjectCount,
     tabSwitchCount,
     screenshotAttemptCount,
+    identityMismatchCount,
+    screenShareViolationCount,
+    screenShareGranted,
     examId,
     username,
     email,
     screenshots,
+    resultId,
   });
 
   const cheatingLog = new CheatingLog({
@@ -39,10 +47,14 @@ const saveCheatingLog = asyncHandler(async (req, res) => {
     prohibitedObjectCount,
     tabSwitchCount,
     screenshotAttemptCount,
+    identityMismatchCount,
+    screenShareViolationCount,
+    screenShareGranted,
     examId,
     username,
     email,
     screenshots: screenshots || [],
+    resultId: resultId || undefined,
   });
 
   const savedLog = await cheatingLog.save();

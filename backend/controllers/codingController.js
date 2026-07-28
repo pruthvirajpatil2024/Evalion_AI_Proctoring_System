@@ -2,14 +2,22 @@ import CodingQuestion from "../models/codingQuestionModel.js";
 import asyncHandler from "express-async-handler";
 import Exam from "../models/examModel.js";
 import Result from "../models/resultModel.js";
+import { runAgainstTestCases } from "../utils/codeRunner.js";
+import { recomputeResultScore } from "../utils/scoring.js";
+
+// Languages that grade themselves in the browser (Coder.jsx's
+// gradeAgainstHiddenTests via a Web Worker) - their reported pass/total is
+// trusted. Every other language is graded authoritatively here, since no
+// client-side interpreter exists for it.
+const BROWSER_GRADED_LANGUAGES = ["javascript", "typescript"];
 
 // @desc    Submit a coding answer
 // @route   POST /api/coding/submit
 // @access  Private (Student)
 const submitCodingAnswer = asyncHandler(async (req, res) => {
-  const { questionId, code, language, status } = req.body;
+  const { questionId, code, language, resultId, testCasesPassed, testCasesTotal } = req.body;
 
-  if (!code || !language || !questionId) {
+  if (!code || !language || !questionId || !resultId) {
     res.status(400);
     throw new Error("Please provide all required fields");
   }
@@ -19,6 +27,17 @@ const submitCodingAnswer = asyncHandler(async (req, res) => {
   if (!question) {
     res.status(404);
     throw new Error("Question not found");
+  }
+
+  // The attempt this submission belongs to must actually be this student's.
+  const result = await Result.findOne({
+    _id: resultId,
+    userId: req.user._id,
+    examId: question.examId,
+  });
+  if (!result) {
+    res.status(403);
+    throw new Error("Access Denied: Invalid or unrecognized exam attempt");
   }
 
   // Enforce attempt limits on coding submissions
@@ -54,22 +73,58 @@ const submitCodingAnswer = asyncHandler(async (req, res) => {
     }
   }
 
-  const allowedStatuses = ["pending", "passed", "failed", "error"];
+  const totalTestCases = question.testCases?.length || 0;
+  let passed = 0;
+  let total = totalTestCases;
 
-  // Update the question with the submitted answer
-  question.submittedAnswer = {
+  if (totalTestCases > 0) {
+    if (BROWSER_GRADED_LANGUAGES.includes(language)) {
+      // Trust the browser's grading, but clamp to sane bounds - the client
+      // reports counts, not proof, so a malformed/tampered total shouldn't
+      // be able to award more than 100% credit.
+      total = totalTestCases;
+      passed = Math.max(0, Math.min(Number(testCasesPassed) || 0, total));
+    } else {
+      // No client-side interpreter for this language - grade it here.
+      const graded = await runAgainstTestCases(language, code, question.testCases);
+      passed = graded.passed;
+      total = graded.total;
+    }
+  }
+
+  const status =
+    total === 0 ? "pending" : passed === total ? "passed" : passed > 0 ? "partial" : "failed";
+  const marksAwarded =
+    total > 0 ? Math.round((question.marks || 10) * (passed / total) * 100) / 100 : 0;
+
+  const submissionEntry = {
+    userId: req.user._id,
+    resultId,
     code,
     language,
-    status: allowedStatuses.includes(status) ? status : "pending",
-    executionTime: 0, // Will be updated after execution
+    status,
+    testCasesPassed: passed,
+    testCasesTotal: total,
+    marksAwarded,
+    executionTime: 0,
+    submittedAt: new Date(),
   };
 
-  // Save the updated question
-  const updatedQuestion = await question.save();
+  const existingIndex = question.submissions.findIndex(
+    (s) => s.userId.toString() === req.user._id.toString() && s.resultId.toString() === resultId,
+  );
+  if (existingIndex >= 0) {
+    question.submissions[existingIndex] = submissionEntry;
+  } else {
+    question.submissions.push(submissionEntry);
+  }
+
+  await question.save();
+  await recomputeResultScore(resultId);
 
   res.status(200).json({
     success: true,
-    data: updatedQuestion,
+    data: { status, testCasesPassed: passed, testCasesTotal: total, marksAwarded },
   });
 });
 
@@ -77,7 +132,7 @@ const submitCodingAnswer = asyncHandler(async (req, res) => {
 // @route   POST /api/coding/question
 // @access  Private (Teacher)
 const createCodingQuestion = asyncHandler(async (req, res) => {
-  const { question, description, examId, examples, constraints, testCases } = req.body;
+  const { question, description, examId, examples, constraints, testCases, marks } = req.body;
   console.log("Received coding question data:", {
     question,
     description,
@@ -94,6 +149,12 @@ const createCodingQuestion = asyncHandler(async (req, res) => {
     throw new Error(`Missing required fields: ${missingFields.join(", ")}`);
   }
 
+  const resolvedMarks = marks === undefined || marks === null ? 10 : Number(marks);
+  if (!(resolvedMarks > 0) || resolvedMarks % 5 !== 0) {
+    res.status(400);
+    throw new Error("Marks must be a positive multiple of 5");
+  }
+
   try {
     const newQuestion = await CodingQuestion.create({
       question,
@@ -101,6 +162,7 @@ const createCodingQuestion = asyncHandler(async (req, res) => {
       examples: examples || [],
       constraints: constraints || [],
       testCases: testCases || [],
+      marks: resolvedMarks,
       examId: examId.toString(),
       teacher: req.user._id,
     });
@@ -126,7 +188,7 @@ const createCodingQuestion = asyncHandler(async (req, res) => {
 // @access  Private
 const getCodingQuestions = asyncHandler(async (req, res) => {
   const questions = await CodingQuestion.find()
-    .select("-submittedAnswer") // Don't send other submissions
+    .select("-submissions") // Don't send other students' submissions
     .populate("teacher", "name email");
 
   res.status(200).json({
@@ -203,7 +265,7 @@ const getCodingQuestionsByExamId = asyncHandler(async (req, res) => {
 
     const questions = await CodingQuestion.find({
       examId: examId.toString(),
-    });
+    }).select("-submissions"); // Students must never see other students' code/marks
     console.log("Found questions:", questions.length);
 
     if (!questions || questions.length === 0) {

@@ -30,6 +30,7 @@ import { useGetExamsQuery } from 'src/slices/examApiSlice';
 import { useGetCheatingLogsQuery } from 'src/slices/cheatingLogApiSlice';
 import CustomTextField from 'src/components/forms/theme-elements/CustomTextField';
 import EmptyState from 'src/components/shared/EmptyState';
+import { getTotalWarnings, WARNING_AUTO_SUBMIT_THRESHOLD } from 'src/utils/warningTotal';
 
 export default function CheatingTable() {
   const resolveUploadcareUrl = (url) => {
@@ -100,14 +101,13 @@ export default function CheatingTable() {
     return 'success';
   };
 
-  const totalFlaggedStudents = cheatingLogs.filter(
-    (log) =>
-      (log.noFaceCount || 0) +
-        (log.multipleFaceCount || 0) +
-        (log.cellPhoneCount || 0) +
-        (log.prohibitedObjectCount || 0) >
-      0,
-  ).length;
+  const totalFlaggedStudents = cheatingLogs.filter((log) => getTotalWarnings(log) > 0).length;
+
+  const screenShareStatus = (log) => {
+    if (!log.screenShareGranted) return { label: 'Not Shared', color: 'error' };
+    if ((log.screenShareViolationCount || 0) > 0) return { label: 'Partial/Flagged', color: 'warning' };
+    return { label: 'Full Screen', color: 'success' };
+  };
 
   const totalScreenshots = cheatingLogs.reduce((acc, curr) => acc + (curr.screenshots?.length || 0), 0);
 
@@ -236,13 +236,16 @@ export default function CheatingTable() {
                 <TableCell align="center"><strong>Multiple Faces</strong></TableCell>
                 <TableCell align="center"><strong>Cell Phone</strong></TableCell>
                 <TableCell align="center"><strong>Prohibited Object</strong></TableCell>
+                <TableCell align="center"><strong>Identity Mismatch</strong></TableCell>
+                <TableCell align="center"><strong>Screen Share</strong></TableCell>
+                <TableCell align="center"><strong>Total Warnings</strong></TableCell>
                 <TableCell align="center"><strong>Screenshots</strong></TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {filteredUsers.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8}>
+                  <TableCell colSpan={11}>
                     <EmptyState
                       icon={Users}
                       title="No cheating logs found"
@@ -251,7 +254,10 @@ export default function CheatingTable() {
                   </TableCell>
                 </TableRow>
               ) : (
-                filteredUsers.map((log, index) => (
+                filteredUsers.map((log, index) => {
+                  const totalWarnings = getTotalWarnings(log);
+                  const shareStatus = screenShareStatus(log);
+                  return (
                   <TableRow key={index} hover>
                     <TableCell>{index + 1}</TableCell>
                     <TableCell>{log.username}</TableCell>
@@ -269,6 +275,23 @@ export default function CheatingTable() {
                       <Chip label={log.prohibitedObjectCount} color={getViolationColor(log.prohibitedObjectCount)} size="small" />
                     </TableCell>
                     <TableCell align="center">
+                      <Chip label={log.identityMismatchCount || 0} color={getViolationColor(log.identityMismatchCount)} size="small" />
+                    </TableCell>
+                    <TableCell align="center">
+                      <Chip label={shareStatus.label} color={shareStatus.color} size="small" />
+                    </TableCell>
+                    <TableCell align="center">
+                      <Tooltip title={totalWarnings > WARNING_AUTO_SUBMIT_THRESHOLD ? 'Test was auto-ended - warning limit exceeded' : ''}>
+                        <span>
+                          <Chip
+                            label={`${totalWarnings}/${WARNING_AUTO_SUBMIT_THRESHOLD}`}
+                            color={totalWarnings > WARNING_AUTO_SUBMIT_THRESHOLD ? 'error' : getViolationColor(totalWarnings)}
+                            size="small"
+                          />
+                        </span>
+                      </Tooltip>
+                    </TableCell>
+                    <TableCell align="center">
                       <Tooltip title={log.screenshots?.length ? 'View Screenshots' : 'No screenshots captured'}>
                         <span>
                           <IconButton
@@ -282,7 +305,8 @@ export default function CheatingTable() {
                       </Tooltip>
                     </TableCell>
                   </TableRow>
-                ))
+                  );
+                })
               )}
             </TableBody>
           </Table>

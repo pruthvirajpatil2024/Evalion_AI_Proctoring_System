@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import * as faceapi from '@vladmandic/face-api';
 import Webcam from 'react-webcam';
 import { Box, Button, CircularProgress, Typography, Paper, Alert } from '@mui/material';
 import { Shield, ShieldAlert, ShieldCheck, RefreshCw, AlertTriangle, HelpCircle } from 'lucide-react';
@@ -7,8 +6,15 @@ import { toast } from 'react-toastify';
 import { useUpdateUserMutation } from 'src/slices/usersApiSlice';
 import { useDispatch } from 'react-redux';
 import { setCredentials } from 'src/slices/authSlice';
+import {
+  loadFaceModels,
+  captureBurst,
+  averageDescriptors,
+  matchDescriptor,
+  checkLiveness,
+} from 'src/utils/faceMatch';
 
-const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+const MIN_VALID_FRAMES = 2;
 
 const FaceVerification = ({ storedDescriptor, onVerificationSuccess, userInfo }) => {
   const webcamRef = useRef(null);
@@ -26,15 +32,10 @@ const FaceVerification = ({ storedDescriptor, onVerificationSuccess, userInfo })
   const [isRegisteringDescriptor, setIsRegisteringDescriptor] = useState(false);
 
   useEffect(() => {
-    const loadModels = async () => {
+    const doLoad = async () => {
       try {
         setLoadingError(false);
-        // tinyFaceDetector (not ssdMobilenetv1) - much faster, plenty accurate for this use case
-        await Promise.all([
-          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
-        ]);
+        await loadFaceModels();
         setModelsLoaded(true);
         if (!storedDescriptor || storedDescriptor.length === 0) {
           setStatus('no_descriptor');
@@ -45,10 +46,10 @@ const FaceVerification = ({ storedDescriptor, onVerificationSuccess, userInfo })
         console.error('Failed to load FaceAPI models:', error);
         setLoadingError(true);
         setStatus('failed');
-        toast.error('Failed to load face verification models. Please check your internet connection.');
+        toast.error('Failed to load face verification models. Please refresh the page.');
       }
     };
-    loadModels();
+    doLoad();
   }, [storedDescriptor]);
 
   const verifyFace = async () => {
@@ -70,33 +71,45 @@ const FaceVerification = ({ storedDescriptor, onVerificationSuccess, userInfo })
     setAttempts((prev) => prev + 1);
 
     try {
-      // Detect face, landmarks, and extract descriptor
-      const detection = await faceapi
-        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions())
-        .withFaceLandmarks()
-        .withFaceDescriptor();
+      // Capture a short burst instead of one frame - a single blink or bad
+      // angle shouldn't be able to cause an avoidable false reject (or, for
+      // an off-angle impostor frame, an avoidable false accept).
+      const detections = await captureBurst(video);
 
-      if (!detection) {
+      if (detections.length < MIN_VALID_FRAMES) {
         toast.warn('No face detected. Please position yourself in front of the camera.');
         setStatus('ready');
         return;
       }
 
-      const liveDescriptor = Array.from(detection.descriptor);
-      
-      // Calculate distance between live face and stored face weight
-      const matchDistance = faceapi.euclideanDistance(liveDescriptor, storedDescriptor);
-      setDistance(matchDistance);
+      const { livenessFailed } = checkLiveness(detections);
+      if (livenessFailed) {
+        setStatus('liveness_failed');
+        toast.error('Liveness check failed. Please ensure you are physically present, not a photo.');
+        return;
+      }
 
-      console.log('Face matching distance:', matchDistance);
+      const distances = detections.map(
+        (d) => matchDescriptor(Array.from(d.descriptor), storedDescriptor).distance,
+      );
+      const matchCount = detections.reduce(
+        (count, d) =>
+          count + (matchDescriptor(Array.from(d.descriptor), storedDescriptor).isMatch ? 1 : 0),
+        0,
+      );
+      const sortedDistances = [...distances].sort((a, b) => a - b);
+      const medianDistance = sortedDistances[Math.floor(sortedDistances.length / 2)];
+      setDistance(medianDistance);
 
-      // Vladmandic face-api standard threshold is 0.6. Less than 0.6 = match.
-      const THRESHOLD = 0.6; 
-      if (matchDistance < THRESHOLD) {
+      console.log('Face matching distances:', distances, 'matches:', matchCount, 'of', detections.length);
+
+      // Majority vote across the burst, rather than trusting a single frame.
+      const requiredMatches = Math.ceil(detections.length / 2);
+      if (matchCount >= requiredMatches) {
         setStatus('success');
         setCapturedImage(webcam.getScreenshot());
         toast.success('Face verified successfully!');
-        
+
         // Wait 1.5 seconds to show success state before proceeding to test
         setTimeout(() => {
           onVerificationSuccess();
@@ -121,19 +134,20 @@ const FaceVerification = ({ storedDescriptor, onVerificationSuccess, userInfo })
 
     setIsRegisteringDescriptor(true);
     try {
-      const detection = await faceapi
-        .detectSingleFace(webcam.video, new faceapi.TinyFaceDetectorOptions())
-        .withFaceLandmarks()
-        .withFaceDescriptor();
+      const detections = await captureBurst(webcam.video);
 
-      if (!detection) {
-        toast.warn('No face detected. Please position yourself in front of the camera.');
+      if (detections.length < MIN_VALID_FRAMES) {
+        toast.warn(
+          'Could not get a clear, steady view of your face. Please stay still, ensure good lighting, and try again.',
+        );
         setIsRegisteringDescriptor(false);
         return;
       }
 
-      const descriptorArray = Array.from(detection.descriptor);
-      
+      const descriptorArray = averageDescriptors(
+        detections.map((d) => Array.from(d.descriptor)),
+      );
+
       // Call backend to update profile with faceDescriptor
       const res = await updateUser({
         _id: userInfo._id,
@@ -175,7 +189,7 @@ const FaceVerification = ({ storedDescriptor, onVerificationSuccess, userInfo })
           System Initialization Failed
         </Typography>
         <Typography color="text.secondary" mb={3}>
-          Unable to load required face recognition models from the CDN. Please check your internet connection.
+          Unable to load required face recognition models. Please refresh the page and try again.
         </Typography>
         <Button variant="outlined" color="primary" onClick={() => window.location.reload()}>
           Reload Page
@@ -214,7 +228,7 @@ const FaceVerification = ({ storedDescriptor, onVerificationSuccess, userInfo })
               <ShieldCheck size={36} />
             </Box>
           )}
-          {status === 'failed' && (
+          {(status === 'failed' || status === 'liveness_failed') && (
             <Box sx={{ color: 'error.main', bgcolor: 'error.light', p: 2, borderRadius: '50%' }}>
               <ShieldAlert size={36} />
             </Box>
@@ -248,7 +262,7 @@ const FaceVerification = ({ storedDescriptor, onVerificationSuccess, userInfo })
             border:
               status === 'success'
                 ? '6px solid #4caf50'
-                : status === 'failed'
+                : status === 'failed' || status === 'liveness_failed'
                 ? '6px solid #f44336'
                 : '6px solid #1976d2',
             backgroundColor: '#000',
@@ -334,6 +348,17 @@ const FaceVerification = ({ storedDescriptor, onVerificationSuccess, userInfo })
               </Typography>
             </Box>
           )}
+          {status === 'liveness_failed' && (
+            <Box>
+              <Typography variant="body1" fontWeight={600} color="error.main">
+                Liveness Check Failed
+              </Typography>
+              <Typography variant="caption" color="text.secondary">
+                We couldn't confirm you're physically present. Please use a live camera view, not a
+                photo, and try again.
+              </Typography>
+            </Box>
+          )}
           {status === 'no_descriptor' && (
             <Alert severity="warning" sx={{ borderRadius: '12px', textAlign: 'left' }}>
               No face template found in database for your account. Please capture your face template below to continue.
@@ -357,7 +382,7 @@ const FaceVerification = ({ storedDescriptor, onVerificationSuccess, userInfo })
           ) : (
             <Button
               variant="contained"
-              color={status === 'failed' ? 'error' : 'primary'}
+              color={status === 'failed' || status === 'liveness_failed' ? 'error' : 'primary'}
               disabled={status === 'verifying' || status === 'success' || !modelsLoaded}
               onClick={verifyFace}
               sx={{
@@ -366,12 +391,12 @@ const FaceVerification = ({ storedDescriptor, onVerificationSuccess, userInfo })
                 fontWeight: 600,
                 fontSize: '1rem',
                 boxShadow:
-                  status === 'failed'
+                  status === 'failed' || status === 'liveness_failed'
                     ? '0 4px 14px rgba(244, 67, 54, 0.4)'
                     : '0 4px 14px rgba(25, 118, 210, 0.4)',
               }}
             >
-              {status === 'failed'
+              {status === 'failed' || status === 'liveness_failed'
                 ? 'Retry Verification'
                 : status === 'verifying'
                 ? 'Verifying...'

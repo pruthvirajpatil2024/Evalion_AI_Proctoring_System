@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import * as faceapi from '@vladmandic/face-api';
 import Webcam from 'react-webcam';
 import { Box, Button, CircularProgress, Typography, IconButton, Paper } from '@mui/material';
 import { Camera, CheckCircle, RefreshCw, AlertTriangle } from 'lucide-react';
 import { toast } from 'react-toastify';
+import { loadFaceModels, captureBurst, averageDescriptors } from 'src/utils/faceMatch';
 
-const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+const MIN_VALID_FRAMES = 2;
 
 const FaceCapture = ({ onCapture, value }) => {
   const webcamRef = useRef(null);
@@ -15,17 +15,10 @@ const FaceCapture = ({ onCapture, value }) => {
   const [capturedImage, setCapturedImage] = useState(null);
 
   useEffect(() => {
-    const loadModels = async () => {
+    const doLoad = async () => {
       try {
         setLoadingError(false);
-        // Load required models from Vladmandic face-api CDN.
-        // tinyFaceDetector (not ssdMobilenetv1) - it's much faster and plenty accurate
-        // for this "one face, good lighting" capture flow.
-        await Promise.all([
-          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
-        ]);
+        await loadFaceModels();
         setModelsLoaded(true);
         console.log('FaceAPI models loaded successfully.');
       } catch (error) {
@@ -34,7 +27,7 @@ const FaceCapture = ({ onCapture, value }) => {
         toast.error('Failed to initialize face recognition models. Please check your connection.');
       }
     };
-    loadModels();
+    doLoad();
   }, []);
 
   const handleCapture = async () => {
@@ -58,31 +51,29 @@ const FaceCapture = ({ onCapture, value }) => {
     setIsCapturing(true);
 
     try {
-      // Detect single face with landmarks and descriptor
-      const detection = await faceapi
-        .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions())
-        .withFaceLandmarks()
-        .withFaceDescriptor();
+      // Capture a short burst instead of one frame - averaging several
+      // detections smooths out a single blink, motion blur, or bad angle,
+      // giving a much more reliable reference descriptor for future matches.
+      const detections = await captureBurst(video);
 
-      if (!detection) {
-        toast.warn('No face detected. Please position yourself in front of the camera and try again.');
+      if (detections.length < MIN_VALID_FRAMES) {
+        toast.warn(
+          'Could not get a clear, steady view of your face. Please stay still, ensure good lighting, and try again.',
+        );
         setIsCapturing(false);
         return;
       }
 
-      // Check face descriptor validity
-      if (detection.descriptor) {
-        const descriptorArray = Array.from(detection.descriptor);
-        
-        // Capture screenshot for visual confirmation
-        const imageSrc = webcam.getScreenshot();
-        setCapturedImage(imageSrc);
+      const descriptorArray = averageDescriptors(
+        detections.map((d) => Array.from(d.descriptor)),
+      );
 
-        onCapture(descriptorArray);
-        toast.success('Face profile captured successfully!');
-      } else {
-        toast.error('Failed to extract face features. Please try again.');
-      }
+      // Capture screenshot for visual confirmation
+      const imageSrc = webcam.getScreenshot();
+      setCapturedImage(imageSrc);
+
+      onCapture(descriptorArray);
+      toast.success('Face profile captured successfully!');
     } catch (error) {
       console.error('Error during face detection:', error);
       toast.error('An error occurred during face detection. Please try again.');
@@ -114,7 +105,7 @@ const FaceCapture = ({ onCapture, value }) => {
           Model Loading Failed
         </Typography>
         <Typography variant="body2" color="text.secondary" mb={2}>
-          We couldn't load the face recognition models. Please ensure you have an active internet connection.
+          We couldn't load the face recognition models. Please refresh the page and try again.
         </Typography>
       </Paper>
     );
@@ -262,14 +253,14 @@ const FaceCapture = ({ onCapture, value }) => {
               boxShadow: '0 3px 5px 2px rgba(33, 150, 243, .3)',
             }}
           >
-            {isCapturing ? 'Processing...' : 'Capture Face'}
+            {isCapturing ? 'Hold still...' : 'Capture Face'}
           </Button>
         )}
       </Box>
       <Typography variant="caption" color="text.secondary" display="block" textAlign="center" mt={1}>
         {value
           ? 'Face profile captured! You can proceed to submit.'
-          : 'Please capture a clear view of your face. Keep a neutral expression.'}
+          : 'Please hold still and look at the camera for about a second - we capture a short burst for a more reliable profile.'}
       </Typography>
     </Box>
   );

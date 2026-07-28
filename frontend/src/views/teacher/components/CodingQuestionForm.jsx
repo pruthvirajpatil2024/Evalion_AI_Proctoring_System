@@ -1,5 +1,20 @@
 import React, { useState } from 'react';
-import { TextField, Box, Typography, Stack, Button, IconButton, Divider, Card, CardContent, Chip } from '@mui/material';
+import {
+  TextField,
+  Box,
+  Typography,
+  Stack,
+  Button,
+  IconButton,
+  Divider,
+  Card,
+  CardContent,
+  Chip,
+  FormControl,
+  InputLabel,
+  Select,
+  MenuItem,
+} from '@mui/material';
 import { Code2, ListOrdered, ShieldCheck, FlaskConical, Plus, Trash2, PlusCircle } from 'lucide-react';
 import { toast } from 'react-toastify';
 import EmptyState from 'src/components/shared/EmptyState';
@@ -13,12 +28,15 @@ const SubHeading = ({ icon: Icon, children }) => (
   </Stack>
 );
 
+const MARKS_OPTIONS = [5, 10, 15, 20, 25, 30, 40, 50];
+
 const emptyDraft = {
   question: '',
   description: '',
   examples: [],
   constraints: [],
   testCases: [],
+  marks: 10,
 };
 
 const CodingQuestionForm = ({ formik }) => {
@@ -104,6 +122,7 @@ const CodingQuestionForm = ({ formik }) => {
                         {q.description}
                       </Typography>
                       <Stack direction="row" spacing={0.5} mt={1}>
+                        <Chip label={`${q.marks || 10} marks`} size="small" color="primary" sx={{ borderRadius: '6px' }} />
                         {q.examples?.length > 0 && (
                           <Chip label={`${q.examples.length} example${q.examples.length > 1 ? 's' : ''}`} size="small" variant="outlined" sx={{ borderRadius: '6px' }} />
                         )}
@@ -145,8 +164,24 @@ const CodingQuestionForm = ({ formik }) => {
         rows={4}
         value={draft.description}
         onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-        sx={{ mb: 3 }}
+        sx={{ mb: 2 }}
       />
+
+      <FormControl sx={{ minWidth: 160, mb: 3 }} size="small">
+        <InputLabel id="coding-marks-label">Marks</InputLabel>
+        <Select
+          labelId="coding-marks-label"
+          label="Marks"
+          value={draft.marks}
+          onChange={(e) => setDraft({ ...draft, marks: Number(e.target.value) })}
+        >
+          {MARKS_OPTIONS.map((value) => (
+            <MenuItem key={value} value={value}>
+              {value} marks
+            </MenuItem>
+          ))}
+        </Select>
+      </FormControl>
 
       <Divider sx={{ mb: 3 }} />
 

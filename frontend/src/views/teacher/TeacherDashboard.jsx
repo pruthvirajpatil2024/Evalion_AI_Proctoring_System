@@ -27,6 +27,7 @@ import { useGetCheatingLogsQuery } from 'src/slices/cheatingLogApiSlice';
 import PageContainer from 'src/components/container/PageContainer';
 import DashboardCard from 'src/components/shared/DashboardCard';
 import { jsPDF } from 'jspdf';
+import { getTotalWarnings, WARNING_AUTO_SUBMIT_THRESHOLD } from 'src/utils/warningTotal';
 
 // Helper to resolve Uploadcare CDN URLs
 const resolveUploadcareUrl = (url) => {
@@ -120,6 +121,35 @@ const TeacherDashboard = () => {
 
   const activeLogs = selectedExamId === 'all' ? aggregatedLogs : cheatingLogs;
 
+  // A student can have multiple attempts of the same exam, each with its own
+  // CheatingLog. Matching by email alone (the old behavior) always returned
+  // the same log for every attempt - match by resultId first so each
+  // attempt gets its own proctoring record. For legacy logs saved before
+  // resultId existed, fall back to the log (without a resultId) whose
+  // createdAt is closest to this attempt's - a cheating log is always saved
+  // within seconds of its Result, so this is a much better guess than
+  // "whichever matches first," though it can't be perfect for old data since
+  // the link was never actually captured at save time.
+  const findStudentLog = (logs, result) => {
+    const byAttempt = result?._id && logs.find((log) => log.resultId && String(log.resultId) === String(result._id));
+    if (byAttempt) return byAttempt;
+
+    const candidates = logs.filter(
+      (log) =>
+        !log.resultId &&
+        log.email?.toLowerCase() === result?.userId?.email?.toLowerCase() &&
+        log.examId === result?.examId,
+    );
+    if (candidates.length <= 1) return candidates[0];
+
+    const resultTime = new Date(result?.createdAt).getTime();
+    return candidates.reduce((closest, log) => {
+      const diff = Math.abs(new Date(log.createdAt).getTime() - resultTime);
+      const closestDiff = Math.abs(new Date(closest.createdAt).getTime() - resultTime);
+      return diff < closestDiff ? log : closest;
+    });
+  };
+
   // Loading indicator
   if (examsLoading || resultsLoading || isAggregatingLogs) {
     return (
@@ -205,10 +235,10 @@ const TeacherDashboard = () => {
   const donutSeries = [totalTabSwitches, totalNoFace, totalMultiFace, totalCellPhone, totalProhibited, totalScreenshotAttempts];
 
   // PDF Download handler
-  const downloadReport = async (result, studentEmail) => {
+  const downloadReport = async (result) => {
     setPdfLoadingStudentId(result._id);
     try {
-      const studentLog = activeLogs.find(log => log.email.toLowerCase() === studentEmail.toLowerCase());
+      const studentLog = findStudentLog(activeLogs, result);
       const examName = exams.find(e => e.examId === result.examId)?.examName || 'Exam';
       
       const doc = new jsPDF();
@@ -277,6 +307,9 @@ const TeacherDashboard = () => {
         multipleFaceCount: 0,
         cellPhoneCount: 0,
         prohibitedObjectCount: 0,
+        identityMismatchCount: 0,
+        screenShareViolationCount: 0,
+        screenShareGranted: false,
         screenshots: []
       };
 
@@ -287,15 +320,25 @@ const TeacherDashboard = () => {
       doc.text(`Multiple Faces Detected: ${log.multipleFaceCount}`, 14, 180);
       doc.text(`Cell Phone Detections: ${log.cellPhoneCount}`, 14, 186);
       doc.text(`Prohibited Object Detections: ${log.prohibitedObjectCount}`, 14, 192);
+      doc.text(`Identity Mismatch Detections: ${log.identityMismatchCount || 0}`, 14, 198);
+      doc.text(`Screen Sharing: ${log.screenShareGranted ? 'Granted' : 'Not Granted'}`, 14, 204);
+      doc.text(`Screen Share Violations: ${log.screenShareViolationCount || 0}`, 14, 210);
 
-      const studFlags = log.tabSwitchCount + log.noFaceCount + log.multipleFaceCount + log.cellPhoneCount + log.prohibitedObjectCount;
+      const totalWarnings = getTotalWarnings(log);
       doc.setFont('helvetica', 'bold');
-      if (studFlags > 0) {
+      if (totalWarnings > WARNING_AUTO_SUBMIT_THRESHOLD) {
         doc.setTextColor(250, 137, 107); // error/warning
-        doc.text(`TOTAL PROCTORING ALERTS: ${studFlags} (Action Recommended / Potential Misconduct)`, 14, 202);
+        doc.text(
+          `TOTAL WARNINGS SENT: ${totalWarnings} (Test Auto-Ended - Warning Limit Exceeded)`,
+          14,
+          220,
+        );
+      } else if (totalWarnings > 0) {
+        doc.setTextColor(250, 137, 107); // error/warning
+        doc.text(`TOTAL WARNINGS SENT: ${totalWarnings} (Action Recommended / Potential Misconduct)`, 14, 220);
       } else {
         doc.setTextColor(19, 222, 185); // success
-        doc.text('TOTAL PROCTORING ALERTS: 0 (Clean & Verified Attempt)', 14, 202);
+        doc.text('TOTAL WARNINGS SENT: 0 (Clean & Verified Attempt)', 14, 220);
       }
       doc.setTextColor(...darkColor);
 
@@ -521,7 +564,7 @@ const TeacherDashboard = () => {
                   <TableBody>
                     {filteredResults.map((res) => {
                       const examName = exams.find(e => e.examId === res.examId)?.examName || 'N/A';
-                      const studentLog = activeLogs.find(log => log.email.toLowerCase() === res.userId?.email?.toLowerCase());
+                      const studentLog = findStudentLog(activeLogs, res);
                       const flagsCount = studentLog
                         ? (studentLog.tabSwitchCount + studentLog.noFaceCount + studentLog.multipleFaceCount + studentLog.cellPhoneCount + studentLog.prohibitedObjectCount)
                         : 0;
@@ -580,7 +623,7 @@ const TeacherDashboard = () => {
                               size="small"
                               color="primary"
                               startIcon={pdfLoadingStudentId === res._id ? <CircularProgress size={14} /> : <Download size={14} />}
-                              onClick={() => downloadReport(res, res.userId?.email)}
+                              onClick={() => downloadReport(res)}
                               disabled={pdfLoadingStudentId === res._id}
                             >
                               Report

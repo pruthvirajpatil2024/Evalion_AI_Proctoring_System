@@ -21,7 +21,8 @@ const questionSchema = mongoose.Schema(
     ansmarks: {
       type: Number,
       required: false,
-      default: 0,
+      enum: [1, 2, 3],
+      default: 1,
     },
     examId: {
       type: String, // Use the same data type (String) as in the exam model

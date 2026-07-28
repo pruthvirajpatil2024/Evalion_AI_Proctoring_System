@@ -14,6 +14,8 @@ import { ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 // Cheating Log Provider
 import { CheatingLogProvider } from './context/CheatingLogContext';
+// Screen Share Provider - depends on CheatingLogProvider, must nest inside it
+import { ScreenShareProvider } from './context/ScreenShareContext';
 // Theme Mode (dark/light) Provider
 import { ThemeModeProvider, useThemeMode } from './context/ThemeModeContext';
 
@@ -25,9 +27,11 @@ const ThemedApp = () => {
     <ThemeProvider theme={theme}>
       <Provider store={store}>
         <CheatingLogProvider>
-          <ToastContainer theme={mode} />
-          <CssBaseline />
-          <RouterProvider router={Router} />
+          <ScreenShareProvider>
+            <ToastContainer theme={mode} />
+            <CssBaseline />
+            <RouterProvider router={Router} />
+          </ScreenShareProvider>
         </CheatingLogProvider>
       </Provider>
     </ThemeProvider>

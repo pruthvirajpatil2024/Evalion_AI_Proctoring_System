@@ -50,16 +50,22 @@ const getQuestionsByExamId = asyncHandler(async (req, res) => {
 });
 
 const createQuestion = asyncHandler(async (req, res) => {
-  const { question, options, examId } = req.body;
+  const { question, options, examId, ansmarks } = req.body;
 
   if (!examId) {
     return res.status(400).json({ error: "examId is missing or invalid" });
+  }
+
+  const resolvedMarks = ansmarks === undefined || ansmarks === null ? 1 : Number(ansmarks);
+  if (![1, 2, 3].includes(resolvedMarks)) {
+    return res.status(400).json({ error: "ansmarks must be 1, 2, or 3" });
   }
 
   const newQuestion = new Question({
     question,
     options,
     examId,
+    ansmarks: resolvedMarks,
   });
 
   const createdQuestion = await newQuestion.save();

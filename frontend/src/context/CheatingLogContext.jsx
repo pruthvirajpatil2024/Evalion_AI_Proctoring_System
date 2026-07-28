@@ -12,6 +12,9 @@ export const CheatingLogProvider = ({ children }) => {
     prohibitedObjectCount: 0,
     tabSwitchCount: 0,
     screenshotAttemptCount: 0,
+    identityMismatchCount: 0,
+    screenShareViolationCount: 0,
+    screenShareGranted: false,
     examId: '',
     username: userInfo?.name || '',
     email: userInfo?.email || '',
@@ -47,6 +50,12 @@ export const CheatingLogProvider = ({ children }) => {
           screenshotAttemptCount: Number(
             delta.screenshotAttemptCount ?? prev.screenshotAttemptCount ?? 0,
           ),
+          identityMismatchCount: Number(
+            delta.identityMismatchCount ?? prev.identityMismatchCount ?? 0,
+          ),
+          screenShareViolationCount: Number(
+            delta.screenShareViolationCount ?? prev.screenShareViolationCount ?? 0,
+          ),
 
           screenshots: delta.screenshots ?? prev.screenshots ?? [],
         };
@@ -69,6 +78,12 @@ export const CheatingLogProvider = ({ children }) => {
           screenshotAttemptCount: Number(
             newLog.screenshotAttemptCount ?? prev.screenshotAttemptCount ?? 0,
           ),
+          identityMismatchCount: Number(
+            newLog.identityMismatchCount ?? prev.identityMismatchCount ?? 0,
+          ),
+          screenShareViolationCount: Number(
+            newLog.screenShareViolationCount ?? prev.screenShareViolationCount ?? 0,
+          ),
 
           screenshots: newLog.screenshots ?? prev.screenshots ?? [], // ✅ FIX
         };
@@ -86,6 +101,9 @@ export const CheatingLogProvider = ({ children }) => {
       prohibitedObjectCount: 0,
       tabSwitchCount: 0,
       screenshotAttemptCount: 0,
+      identityMismatchCount: 0,
+      screenShareViolationCount: 0,
+      screenShareGranted: false,
       examId,
       username: userInfo?.name || '',
       email: userInfo?.email || '',

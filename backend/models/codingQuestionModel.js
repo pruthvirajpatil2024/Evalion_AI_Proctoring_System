@@ -32,21 +32,49 @@ const codingSchema = new mongoose.Schema(
         _id: false,
       },
     ],
-    submittedAnswer: {
-      code: {
-        type: String,
-        trim: true,
-      },
-      language: {
-        type: String,
-        enum: ["javascript", "typescript", "python", "java", "cpp"],
-      },
-      status: {
-        type: String,
-        enum: ["pending", "passed", "failed", "error"],
-        default: "pending",
+    marks: {
+      type: Number,
+      default: 10,
+      validate: {
+        validator: (v) => v > 0 && v % 5 === 0,
+        message: "Marks must be a positive multiple of 5",
       },
     },
+    // One entry per student per exam attempt. Keyed by (userId, resultId) so
+    // resubmissions within the same attempt overwrite that attempt's entry
+    // without clobbering other students' or other attempts' submissions.
+    submissions: [
+      {
+        userId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+          required: true,
+        },
+        resultId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Result",
+          required: true,
+        },
+        code: {
+          type: String,
+          trim: true,
+        },
+        language: {
+          type: String,
+          enum: ["javascript", "typescript", "python", "java", "cpp"],
+        },
+        status: {
+          type: String,
+          enum: ["pending", "passed", "partial", "failed", "error"],
+          default: "pending",
+        },
+        testCasesPassed: { type: Number, default: 0 },
+        testCasesTotal: { type: Number, default: 0 },
+        marksAwarded: { type: Number, default: 0 },
+        executionTime: { type: Number, default: 0 },
+        submittedAt: { type: Date, default: Date.now },
+      },
+    ],
     teacher: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

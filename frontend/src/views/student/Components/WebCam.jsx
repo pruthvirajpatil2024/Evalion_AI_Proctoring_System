@@ -1,6 +1,6 @@
 import React, { useRef, useState, useEffect } from 'react';
 import * as tf from '@tensorflow/tfjs';
-import * as cocossd from '@tensorflow-models/coco-ssd';
+import * as faceapi from '@vladmandic/face-api';
 import Webcam from 'react-webcam';
 import { drawRect } from './utilities';
 import { Box, Card, Chip } from '@mui/material';
@@ -8,20 +8,35 @@ import { Radio } from 'lucide-react';
 import swal from 'sweetalert';
 import { UploadClient } from '@uploadcare/upload-client';
 import io from 'socket.io-client';
+import { useSelector } from 'react-redux';
+import { loadFaceModels, matchDescriptor } from 'src/utils/faceMatch';
+import { loadCocoModel } from 'src/utils/cocoDetector';
+import { getSocketHost } from 'src/utils/socketHost';
 
 const client = new UploadClient({ publicKey: '278c8ebd9968212700ae' });
+
+// Identity spot-check cadence during the exam - independent of the 1s
+// coco-ssd object-detection loop below. A full burst every tick would be
+// unnecessary CPU load for a spot-check; a single frame is fine here since
+// consecutive-mismatch debouncing (see faceCheck) absorbs one bad frame.
+const IDENTITY_CHECK_INTERVAL_MS = 25000;
+// Require this many consecutive mismatched checks (~50s) before logging a
+// violation, so one bad angle/lighting frame can't falsely flag a student.
+const CONSECUTIVE_MISMATCHES_REQUIRED = 2;
 
 export default function Home({ testId, cheatingLog, updateCheatingLog }) {
   const webcamRef = useRef(null);
   const canvasRef = useRef(null);
   const [lastDetectionTime, setLastDetectionTime] = useState({});
   const [screenshots, setScreenshots] = useState([]);
+  const storedDescriptor = useSelector((state) => state.auth.userInfo?.faceDescriptor);
+  const consecutiveMismatchesRef = useRef(0);
 
   // Socket.io connection for receiving mobile detections
   useEffect(() => {
     if (!testId) return;
 
-    const socketHost = `http://${window.location.hostname}:5000`;
+    const socketHost = getSocketHost();
     console.log('WebCam component connecting to socket:', socketHost);
     
     const socket = io(socketHost, {
@@ -150,6 +165,9 @@ export default function Home({ testId, cheatingLog, updateCheatingLog }) {
         case 'prohibitedObject':
           swal('Prohibited Object Detected', 'Warning Recorded', 'warning');
           break;
+        case 'identityMismatch':
+          swal('Identity Mismatch Detected', 'Warning Recorded', 'warning');
+          break;
         default:
           break;
       }
@@ -158,9 +176,7 @@ export default function Home({ testId, cheatingLog, updateCheatingLog }) {
 
   const runCoco = async () => {
     try {
-      const modelUrl = `${window.location.origin}/models/coco-ssd/model.json`;
-      console.log('Loading local coco-ssd model in WebCam from:', modelUrl);
-      const net = await cocossd.load({ modelUrl });
+      const net = await loadCocoModel();
       console.log('AI model loaded.');
       setInterval(() => detect(net), 1000);
     } catch (error) {
@@ -213,6 +229,55 @@ export default function Home({ testId, cheatingLog, updateCheatingLog }) {
   useEffect(() => {
     runCoco();
   }, []);
+
+  // Periodic face-identity spot-check, separate from coco-ssd's generic
+  // "is a person present" loop above - this is the only thing during the
+  // exam that verifies it's still the *same* person, not just *a* person.
+  useEffect(() => {
+    if (!storedDescriptor || storedDescriptor.length === 0) {
+      console.warn('No stored face descriptor - skipping in-exam identity checks.');
+      return;
+    }
+
+    let cancelled = false;
+
+    const faceCheck = async () => {
+      const video = webcamRef.current?.video;
+      if (!video || video.readyState !== 4) return;
+
+      try {
+        await loadFaceModels();
+        const detection = await faceapi
+          .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions())
+          .withFaceLandmarks()
+          .withFaceDescriptor();
+
+        if (cancelled || !detection) return;
+
+        const { isMatch } = matchDescriptor(Array.from(detection.descriptor), storedDescriptor);
+
+        if (isMatch) {
+          consecutiveMismatchesRef.current = 0;
+          return;
+        }
+
+        consecutiveMismatchesRef.current += 1;
+        if (consecutiveMismatchesRef.current >= CONSECUTIVE_MISMATCHES_REQUIRED) {
+          consecutiveMismatchesRef.current = 0;
+          handleDetection('identityMismatch');
+        }
+      } catch (error) {
+        console.error('Error during identity spot-check:', error);
+      }
+    };
+
+    const interval = setInterval(faceCheck, IDENTITY_CHECK_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storedDescriptor]);
 
   return (
     <Box width="100%" height="100%">

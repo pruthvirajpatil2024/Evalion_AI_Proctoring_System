@@ -128,6 +128,16 @@ const ResultPage = () => {
     }
   };
 
+  // Coding marks are per-question; sum them up for a single "earned / possible" summary per result.
+  const getCodingSummary = (result) => {
+    const submissions = result.codingSubmissions || [];
+    return {
+      earned: submissions.reduce((sum, s) => sum + (s.marksAwarded || 0), 0),
+      max: submissions.reduce((sum, s) => sum + (s.marks || 0), 0),
+      count: submissions.length,
+    };
+  };
+
   const filteredResults = results.filter((result) => {
     const matchesSearch =
       result.userId?.name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -213,12 +223,10 @@ const ResultPage = () => {
                   : undefined
               }
             >
-              {publishedResults.length === 0 ? (
+              {results.length === 0 ? (
                 <Box py={5} textAlign="center">
                   <Typography variant="body1" color="text.secondary">
-                    {pendingCount > 0
-                      ? "Your results will appear here once your teacher publishes them."
-                      : "You haven't taken any exams yet."}
+                    You haven&apos;t taken any exams yet.
                   </Typography>
                 </Box>
               ) : (
@@ -227,50 +235,65 @@ const ResultPage = () => {
                     <TableHead>
                       <TableRow>
                         <TableCell>Exam Name</TableCell>
-                        <TableCell>MCQ Score</TableCell>
-                        <TableCell>Coding Status</TableCell>
+                        <TableCell>MCQ Marks</TableCell>
+                        <TableCell>Coding Marks</TableCell>
                         <TableCell>Total Score</TableCell>
                         <TableCell>Submission Date</TableCell>
                         <TableCell>Actions</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {publishedResults.map((result) => (
-                        <TableRow key={result._id}>
-                          <TableCell>{result.examId?.examName || 'Exam'}</TableCell>
-                          <TableCell>
-                            <Chip
-                              label={`${result.percentage.toFixed(1)}%`}
-                              color={result.percentage >= 70 ? 'success' : 'warning'}
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <span style={{
-                              padding: '4px 8px',
-                              borderRadius: '4px',
-                              fontSize: '0.75rem',
-                              fontWeight: 600,
-                              backgroundColor: result.codingSubmissions?.[0]?.status === 'passed' ? '#E6FFFA' : '#FDEDE8',
-                              color: result.codingSubmissions?.[0]?.status === 'passed' ? '#13DEB9' : '#FA896B',
-                            }}>
-                              {result.codingSubmissions?.[0]?.status?.toUpperCase() || 'NO SUBMISSION'}
-                            </span>
-                          </TableCell>
-                          <TableCell>
-                            <Typography variant="body2" color="textSecondary">
-                              Total: {result.totalScore || (result.totalMarks + (result.codingMarks || 0))}
-                            </Typography>
-                          </TableCell>
-                          <TableCell>{new Date(result.createdAt).toLocaleDateString()}</TableCell>
-                          <TableCell>
-                            {result.codingSubmissions?.length > 0 && (
-                              <IconButton onClick={() => handleViewCode(result)}>
-                                <Code />
-                              </IconButton>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
+                      {results.map((result) => {
+                        const examName =
+                          result.examId?.examName ||
+                          exams.find((e) => e.examId === result.examId)?.examName ||
+                          'Exam';
+
+                        if (!result.showToStudent) {
+                          return (
+                            <TableRow key={result._id}>
+                              <TableCell>{examName}</TableCell>
+                              <TableCell colSpan={3}>
+                                <Chip label="Pending your teacher's review" size="small" />
+                              </TableCell>
+                              <TableCell>{new Date(result.createdAt).toLocaleDateString()}</TableCell>
+                              <TableCell>-</TableCell>
+                            </TableRow>
+                          );
+                        }
+
+                        const coding = getCodingSummary(result);
+                        return (
+                          <TableRow key={result._id}>
+                            <TableCell>{examName}</TableCell>
+                            <TableCell>{result.totalMarks}</TableCell>
+                            <TableCell>
+                              {coding.count > 0 ? (
+                                <Chip
+                                  label={`${coding.earned}/${coding.max}`}
+                                  color={coding.earned >= coding.max ? 'success' : coding.earned > 0 ? 'warning' : 'error'}
+                                  size="small"
+                                />
+                              ) : (
+                                <Chip label="No submission" size="small" />
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              <Typography variant="body2" color="textSecondary">
+                                {result.totalScore} / {result.maxMarks} ({result.percentage.toFixed(1)}%)
+                              </Typography>
+                            </TableCell>
+                            <TableCell>{new Date(result.createdAt).toLocaleDateString()}</TableCell>
+                            <TableCell>
+                              {result.codingSubmissions?.length > 0 && (
+                                <IconButton onClick={() => handleViewCode(result)}>
+                                  <Code />
+                                </IconButton>
+                              )}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 </TableContainer>
@@ -300,8 +323,12 @@ const ResultPage = () => {
                   {submission.code}
                 </SyntaxHighlighter>
                 <Box mt={1}>
-                  <Chip icon={<CheckCircle />} label="Success" color="success" />
-                  {submission.executionTime && (
+                  <Chip
+                    icon={<CheckCircle />}
+                    label={`${submission.status?.toUpperCase() || 'PENDING'} - ${submission.marksAwarded || 0}/${submission.marks || 0} marks (${submission.testCasesPassed || 0}/${submission.testCasesTotal || 0} tests)`}
+                    color={submission.status === 'passed' ? 'success' : submission.status === 'partial' ? 'warning' : 'error'}
+                  />
+                  {submission.executionTime > 0 && (
                     <Chip label={`Execution Time: ${submission.executionTime}ms`} sx={{ ml: 1 }} />
                   )}
                 </Box>
@@ -414,55 +441,52 @@ const ResultPage = () => {
                     <TableCell>Student Name</TableCell>
                     <TableCell>Email</TableCell>
                     <TableCell>Exam</TableCell>
-                    <TableCell>MCQ Score</TableCell>
-                    <TableCell>Coding Status</TableCell>
+                    <TableCell>MCQ Marks</TableCell>
+                    <TableCell>Coding Marks</TableCell>
                     <TableCell>Total Score</TableCell>
                     <TableCell>Submission Date</TableCell>
                     <TableCell>Actions</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {filteredResults.map((result) => (
-                    <TableRow key={result._id}>
-                      <TableCell>{result.userId?.name}</TableCell>
-                      <TableCell>{result.userId?.email}</TableCell>
-                      <TableCell>
-                        {exams.find((e) => e.examId === result.examId)?.examName || result.examId}
-                      </TableCell>
-                      <TableCell>
-                        <Chip
-                          label={`${result.percentage.toFixed(1)}%`}
-                          color={result.percentage >= 70 ? 'success' : 'warning'}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <span style={{
-                          padding: '4px 8px',
-                          borderRadius: '4px',
-                          fontSize: '0.75rem',
-                          fontWeight: 600,
-                          backgroundColor: result.codingSubmissions?.[0]?.status === 'passed' ? '#E6FFFA' : '#FDEDE8',
-                          color: result.codingSubmissions?.[0]?.status === 'passed' ? '#13DEB9' : '#FA896B',
-                        }}>
-                          {result.codingSubmissions?.[0]?.status?.toUpperCase() || 'NO SUBMISSION'}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <Typography variant="body2" color="textSecondary">
-                          Total: {result.totalMarks}
-                        </Typography>
-                      </TableCell>
-                      <TableCell>{new Date(result.createdAt).toLocaleDateString()}</TableCell>
-                      <TableCell>
-                        <IconButton
-                          onClick={() => handleToggleVisibility(result._id)}
-                          color={result.showToStudent ? 'success' : 'default'}
-                        >
-                          {result.showToStudent ? <Visibility /> : <VisibilityOff />}
-                        </IconButton>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {filteredResults.map((result) => {
+                    const coding = getCodingSummary(result);
+                    return (
+                      <TableRow key={result._id}>
+                        <TableCell>{result.userId?.name}</TableCell>
+                        <TableCell>{result.userId?.email}</TableCell>
+                        <TableCell>
+                          {exams.find((e) => e.examId === result.examId)?.examName || result.examId}
+                        </TableCell>
+                        <TableCell>{result.totalMarks}</TableCell>
+                        <TableCell>
+                          {coding.count > 0 ? (
+                            <Chip
+                              label={`${coding.earned}/${coding.max}`}
+                              color={coding.earned >= coding.max ? 'success' : coding.earned > 0 ? 'warning' : 'error'}
+                              size="small"
+                            />
+                          ) : (
+                            <Chip label="No submission" size="small" />
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <Typography variant="body2" color="textSecondary">
+                            {result.totalScore} / {result.maxMarks} ({result.percentage.toFixed(1)}%)
+                          </Typography>
+                        </TableCell>
+                        <TableCell>{new Date(result.createdAt).toLocaleDateString()}</TableCell>
+                        <TableCell>
+                          <IconButton
+                            onClick={() => handleToggleVisibility(result._id)}
+                            color={result.showToStudent ? 'success' : 'default'}
+                          >
+                            {result.showToStudent ? <Visibility /> : <VisibilityOff />}
+                          </IconButton>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </TableContainer>

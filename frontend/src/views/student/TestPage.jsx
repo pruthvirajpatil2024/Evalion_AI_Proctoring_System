@@ -15,6 +15,10 @@ import { toast } from 'react-toastify';
 import { useCheatingLog } from 'src/context/CheatingLogContext';
 import ProctoringEnforcer from '../../components/ProctoringEnforcer';
 import { useAntiCheatRestrictions } from 'src/hooks/useAntiCheatRestrictions';
+import { useWarningAutoSubmit } from 'src/hooks/useWarningAutoSubmit';
+import { useScreenShare } from 'src/context/ScreenShareContext';
+import ScreenShareGate from './Components/ScreenShareGate';
+import { getSocketHost } from 'src/utils/socketHost';
 import axiosInstance from '../../axios';
 import io from 'socket.io-client';
 
@@ -25,6 +29,7 @@ const TestPage = () => {
   const { data: userExamdata, isLoading: isExamsLoading } = useGetExamsQuery();
   const { userInfo } = useSelector((state) => state.auth);
   const { cheatingLog, updateCheatingLog, resetCheatingLog } = useCheatingLog();
+  const { isSharing } = useScreenShare();
   const [saveCheatingLogMutation] = useSaveCheatingLogMutation();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isMcqCompleted, setIsMcqCompleted] = useState(false);
@@ -35,7 +40,7 @@ const TestPage = () => {
   useEffect(() => {
     if (!faceVerified) return;
 
-    const socketHost = `http://${window.location.hostname}:5000`;
+    const socketHost = getSocketHost();
     console.log('Connecting to Socket.IO for exam proctoring:', socketHost);
     
     const socket = io(socketHost, {
@@ -117,9 +122,32 @@ const TestPage = () => {
       })),
   });
 
-  const handleMcqCompletion = () => {
+  const handleMcqCompletion = async () => {
+    if (isMcqCompleted) return; // Prevent double submission from Finish button + timer racing
+
+    let resultId = null;
+    try {
+      const answersObject = Object.fromEntries(answers);
+      const { data } = await axiosInstance.post(
+        '/api/users/results',
+        {
+          examId,
+          answers: answersObject,
+        },
+        {
+          withCredentials: true,
+        },
+      );
+      resultId = data?.data?._id || null;
+    } catch (error) {
+      console.error('Error saving results:', error);
+      toast.error(error?.data?.message || error?.message || 'Failed to save results');
+    }
+
     setIsMcqCompleted(true);
-    navigate(`/exam/${examId}/codedetails`);
+    // resultId ties coding-round submissions to this specific attempt, so
+    // marks/percentage aggregate onto the correct Result document.
+    navigate(`/exam/${examId}/codedetails`, { state: { resultId } });
   };
 
   const handleTestSubmission = async () => {
@@ -162,10 +190,11 @@ const TestPage = () => {
 
   const handleAutoSubmit = async () => {
     if (isSubmitting) return;
+    let resultId = null;
     try {
       setIsSubmitting(true);
       const answersObject = Object.fromEntries(answers);
-      await axiosInstance.post(
+      const { data } = await axiosInstance.post(
         '/api/users/results',
         {
           examId,
@@ -175,6 +204,7 @@ const TestPage = () => {
           withCredentials: true,
         },
       );
+      resultId = data?.data?._id || null;
     } catch (error) {
       console.error('Error auto-saving results:', error);
     }
@@ -186,6 +216,7 @@ const TestPage = () => {
         username: userInfo.name,
         email: userInfo.email,
         examId: examId,
+        resultId,
         noFaceCount: parseInt(cheatingLog.noFaceCount) || 0,
         multipleFaceCount: parseInt(cheatingLog.multipleFaceCount) || 0,
         cellPhoneCount: parseInt(cheatingLog.cellPhoneCount) || 0,
@@ -207,6 +238,11 @@ const TestPage = () => {
     setScore(score + 1);
   };
 
+  // Single source of truth for ending the exam once the combined warning
+  // total (tab switches, screenshots, webcam/screen ML detections, etc.)
+  // exceeds the limit - see useWarningAutoSubmit for the shared threshold.
+  useWarningAutoSubmit(handleAutoSubmit);
+
   if (isExamsLoading) {
     return (
       <Box display="flex" justifyContent="center" alignItems="center" minHeight="100vh">
@@ -227,9 +263,17 @@ const TestPage = () => {
     );
   }
 
+  if (isStudent && !isSharing) {
+    return (
+      <PageContainer title="Screen Sharing Required" description="Share your screen to start the exam">
+        <ScreenShareGate />
+      </PageContainer>
+    );
+  }
+
   return (
     <PageContainer title="Exam In Progress" description="Answer the questions before time runs out">
-      {isStudent && faceVerified && <ProctoringEnforcer onAutoSubmit={handleAutoSubmit} />}
+      {isStudent && faceVerified && <ProctoringEnforcer />}
       <Box pt={3}>
         {!mobileConnected && (
           <Box

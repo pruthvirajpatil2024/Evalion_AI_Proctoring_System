@@ -3,6 +3,32 @@ import Result from "../models/resultModel.js";
 import Question from "../models/quesModel.js";
 import CodingQuestion from "../models/codingQuestionModel.js";
 import Exam from "../models/examModel.js";
+import { recomputeResultScore } from "../utils/scoring.js";
+
+// Picks out the one coding submission (if any) each question has for a given
+// attempt (resultId), for display to that attempt's owner/teacher.
+const buildCodingSubmissions = (codingQuestions, resultId) => {
+  const submissions = [];
+  for (const q of codingQuestions) {
+    const submission = q.submissions.find(
+      (s) => s.resultId.toString() === resultId.toString(),
+    );
+    if (submission) {
+      submissions.push({
+        question: q.question,
+        marks: q.marks || 10,
+        code: submission.code,
+        language: submission.language,
+        status: submission.status,
+        testCasesPassed: submission.testCasesPassed,
+        testCasesTotal: submission.testCasesTotal,
+        marksAwarded: submission.marksAwarded,
+        executionTime: submission.executionTime,
+      });
+    }
+  }
+  return submissions;
+};
 
 // @desc    Save exam result
 // @route   POST /api/results
@@ -57,7 +83,6 @@ const saveResult = asyncHandler(async (req, res) => {
 
   // Calculate marks
   let totalMarks = 0;
-  let correctAnswers = 0;
 
   for (const question of questions) {
     const userAnswer = answers[question._id.toString()];
@@ -65,28 +90,25 @@ const saveResult = asyncHandler(async (req, res) => {
       const correctOption = question.options.find((opt) => opt.isCorrect);
       if (correctOption && correctOption._id.toString() === userAnswer) {
         totalMarks += question.ansmarks || 1;
-        correctAnswers++;
       }
     }
   }
-
-  // Calculate percentage
-  const totalQuestions = questions.length;
-  const percentage =
-    totalQuestions > 0 ? (correctAnswers / totalQuestions) * 100 : 0;
 
   const result = await Result.create({
     examId,
     userId: req.user._id,
     answers: new Map(Object.entries(answers)),
     totalMarks,
-    percentage,
     showToStudent: false, // Default to false, teacher can change this
   });
 
+  // Sets percentage/maxMarks against the combined MCQ+coding max (coding is
+  // 0 at this point since the coding round hasn't happened yet).
+  const scoredResult = await recomputeResultScore(result._id);
+
   res.status(201).json({
     success: true,
-    data: result,
+    data: scoredResult || result,
   });
 });
 
@@ -108,31 +130,14 @@ const getResultsByExamId = asyncHandler(async (req, res) => {
     .sort({ createdAt: -1 });
 
   // Get coding questions and submissions
-  const codingQuestions = await CodingQuestion.find({ examId }).populate(
-    "submittedAnswer"
-  );
+  const codingQuestions = await CodingQuestion.find({ examId });
 
-  // Combine MCQ and coding results
-  const combinedResults = results.map((result) => {
-    const studentCodingSubmissions = codingQuestions
-      .filter(
-        (q) =>
-          q.submittedAnswer &&
-          q.submittedAnswer.userId?.toString() === result.userId._id.toString()
-      )
-      .map((q) => ({
-        question: q.question,
-        code: q.submittedAnswer.code,
-        language: q.submittedAnswer.language,
-        status: q.submittedAnswer.status,
-        executionTime: q.submittedAnswer.executionTime,
-      }));
-
-    return {
-      ...result.toObject(),
-      codingSubmissions: studentCodingSubmissions,
-    };
-  });
+  // Combine MCQ and coding results - each result is one attempt, so
+  // submissions are matched by that attempt's resultId, not just userId.
+  const combinedResults = results.map((result) => ({
+    ...result.toObject(),
+    codingSubmissions: buildCodingSubmissions(codingQuestions, result._id),
+  }));
 
   res.status(200).json({
     success: true,
@@ -166,17 +171,12 @@ const getUserResults = asyncHandler(async (req, res) => {
 
       const codingQuestions = await CodingQuestion.find({
         examId: result.examId,
-        "submittedAnswer.userId": req.user._id,
-      }).select("question submittedAnswer");
+        "submissions.resultId": result._id,
+      }).select("question marks submissions");
 
       return {
         ...result.toObject(),
-        codingSubmissions: codingQuestions.map((q) => ({
-          question: q.question,
-          code: q.submittedAnswer.code,
-          language: q.submittedAnswer.language,
-          status: q.submittedAnswer.status,
-        })),
+        codingSubmissions: buildCodingSubmissions(codingQuestions, result._id),
       };
     })
   );
@@ -225,31 +225,13 @@ const getAllResults = asyncHandler(async (req, res) => {
     .sort({ createdAt: -1 });
 
   // Get coding questions and submissions
-  const codingQuestions = await CodingQuestion.find({ examId: { $in: collegeExamIds } }).populate(
-    "submittedAnswer"
-  );
+  const codingQuestions = await CodingQuestion.find({ examId: { $in: collegeExamIds } });
 
-  // Combine MCQ and coding results
-  const combinedResults = results.map((result) => {
-    const studentCodingSubmissions = codingQuestions
-      .filter(
-        (q) =>
-          q.submittedAnswer &&
-          q.submittedAnswer.userId?.toString() === result.userId._id.toString()
-      )
-      .map((q) => ({
-        question: q.question,
-        code: q.submittedAnswer.code,
-        language: q.submittedAnswer.language,
-        status: q.submittedAnswer.status,
-        executionTime: q.submittedAnswer.executionTime,
-      }));
-
-    return {
-      ...result.toObject(),
-      codingSubmissions: studentCodingSubmissions,
-    };
-  });
+  // Combine MCQ and coding results - matched per-attempt via resultId
+  const combinedResults = results.map((result) => ({
+    ...result.toObject(),
+    codingSubmissions: buildCodingSubmissions(codingQuestions, result._id),
+  }));
 
   res.status(200).json({
     success: true,

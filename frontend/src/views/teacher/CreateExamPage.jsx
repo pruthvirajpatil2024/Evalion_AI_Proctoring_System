@@ -107,6 +107,7 @@ const CreateExamPage = () => {
                 examples: codingQuestion.examples || [],
                 constraints: codingQuestion.constraints || [],
                 testCases: codingQuestion.testCases || [],
+                marks: codingQuestion.marks || 10,
                 examId,
               },
               { withCredentials: true },

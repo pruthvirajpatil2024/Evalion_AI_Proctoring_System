@@ -106,6 +106,7 @@ const ImportQuestionsDialog = ({ open, onClose, onImportMcq, onImportCoding, mod
             optionText,
             isCorrect: idx === q.correctIndex,
           })),
+          ansmarks: [1, 2, 3].includes(q.marks) ? q.marks : 1,
         })),
       );
     } else {
@@ -117,6 +118,7 @@ const ImportQuestionsDialog = ({ open, onClose, onImportMcq, onImportCoding, mod
           examples: q.examples || [],
           constraints: q.constraints || [],
           testCases: q.testCases || [],
+          marks: q.marks > 0 && q.marks % 5 === 0 ? q.marks : 10,
         })),
       );
     }

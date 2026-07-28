@@ -65,7 +65,7 @@ export default function MultipleChoiceQuestion({ questions, saveUserTestScore, s
         }
 
         // Send results to the backend
-        await axiosInstance.post(
+        const { data } = await axiosInstance.post(
           '/api/users/results',
           {
             examId,
@@ -76,7 +76,9 @@ export default function MultipleChoiceQuestion({ questions, saveUserTestScore, s
           },
         );
 
-        navigate(`/exam/${examId}/codedetails`);
+        // resultId ties coding-round submissions to this specific attempt, so
+        // marks/percentage aggregate onto the correct Result document.
+        navigate(`/exam/${examId}/codedetails`, { state: { resultId: data?.data?._id || null } });
       } catch (error) {
         console.error('Error saving results:', error);
         toast.error('Failed to save results');

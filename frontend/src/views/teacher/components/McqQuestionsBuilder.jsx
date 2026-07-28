@@ -10,6 +10,10 @@ import {
   Typography,
   Chip,
   IconButton,
+  FormControl,
+  InputLabel,
+  Select,
+  MenuItem,
 } from '@mui/material';
 import { CheckCircle2, CircleDashed, PlusCircle, Trash, ListChecks } from 'lucide-react';
 import { toast } from 'react-toastify';
@@ -23,6 +27,7 @@ const McqQuestionsBuilder = ({ formik }) => {
   const [draftQuestion, setDraftQuestion] = useState('');
   const [draftOptions, setDraftOptions] = useState(['', '', '', '']);
   const [draftCorrect, setDraftCorrect] = useState([false, false, false, false]);
+  const [draftMarks, setDraftMarks] = useState(1);
 
   const handleOptionToggle = (index) => {
     const updated = [...draftCorrect];
@@ -34,6 +39,7 @@ const McqQuestionsBuilder = ({ formik }) => {
     setDraftQuestion('');
     setDraftOptions(['', '', '', '']);
     setDraftCorrect([false, false, false, false]);
+    setDraftMarks(1);
   };
 
   const handleAddQuestion = () => {
@@ -52,6 +58,7 @@ const McqQuestionsBuilder = ({ formik }) => {
         optionText,
         isCorrect: draftCorrect[index],
       })),
+      ansmarks: draftMarks,
     };
 
     setFieldValue('mcqQuestions', [...mcqQuestions, newQuestion]);
@@ -79,9 +86,14 @@ const McqQuestionsBuilder = ({ formik }) => {
                   <Stack direction="row" spacing={1.5} alignItems="flex-start">
                     <Chip label={questionIndex + 1} size="small" color="primary" sx={{ fontWeight: 700, mt: 0.3 }} />
                     <Box flex={1}>
-                      <Typography fontWeight={600} mb={1}>
-                        {questionObj.question}
-                      </Typography>
+                      <Stack direction="row" spacing={1} alignItems="center" mb={1}>
+                        <Typography fontWeight={600}>{questionObj.question}</Typography>
+                        <Chip
+                          label={`${questionObj.ansmarks || 1} mark${(questionObj.ansmarks || 1) > 1 ? 's' : ''}`}
+                          size="small"
+                          variant="outlined"
+                        />
+                      </Stack>
                       <Stack spacing={0.5}>
                         {questionObj.options.map((option, optionIndex) => (
                           <Stack direction="row" spacing={1} alignItems="center" key={optionIndex}>
@@ -125,6 +137,20 @@ const McqQuestionsBuilder = ({ formik }) => {
         rows={2}
         sx={{ mb: 2 }}
       />
+
+      <FormControl sx={{ minWidth: 160, mb: 2 }} size="small">
+        <InputLabel id="mcq-marks-label">Marks</InputLabel>
+        <Select
+          labelId="mcq-marks-label"
+          label="Marks"
+          value={draftMarks}
+          onChange={(e) => setDraftMarks(Number(e.target.value))}
+        >
+          <MenuItem value={1}>1 mark</MenuItem>
+          <MenuItem value={2}>2 marks</MenuItem>
+          <MenuItem value={3}>3 marks</MenuItem>
+        </Select>
+      </FormControl>
 
       <Stack spacing={1.5} mb={1}>
         {draftOptions.map((option, index) => (

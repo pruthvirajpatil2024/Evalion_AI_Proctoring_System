@@ -23,10 +23,11 @@ import { useSaveCheatingLogMutation } from 'src/slices/cheatingLogApiSlice'; // 
 import { useGetExamsQuery } from 'src/slices/examApiSlice';
 import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
-import { useNavigate, useParams } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { useCheatingLog } from 'src/context/CheatingLogContext';
 import ProctoringEnforcer from '../../components/ProctoringEnforcer';
 import { useAntiCheatRestrictions } from 'src/hooks/useAntiCheatRestrictions';
+import { useWarningAutoSubmit } from 'src/hooks/useWarningAutoSubmit';
 import { runCodeInBrowser, checkOutputMatch, isBrowserExecutable } from 'src/utils/runInBrowser';
 import EmptyState from 'src/components/shared/EmptyState';
 
@@ -47,6 +48,8 @@ export default function Coder() {
   const [isLoading, setIsLoading] = useState(true);
   const { examId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [resultId, setResultId] = useState(location.state?.resultId ?? null);
   const { userInfo } = useSelector((state) => state.auth);
   const { cheatingLog, updateCheatingLog } = useCheatingLog();
   const [saveCheatingLogMutation] = useSaveCheatingLogMutation();
@@ -70,6 +73,30 @@ export default function Coder() {
       });
     }
   }, [userInfo]);
+
+  // resultId ties this coding submission to the right MCQ attempt. Normally
+  // it arrives via navigation state from the MCQ round; if that was lost
+  // (e.g. a page refresh on the instructions page), fall back to looking up
+  // this student's most recent attempt for this exam.
+  useEffect(() => {
+    if (resultId || !examId) return;
+
+    const fetchLatestResultId = async () => {
+      try {
+        const response = await axiosInstance.get('/api/users/results/user', {
+          withCredentials: true,
+        });
+        const match = response.data?.data?.find((r) => r.examId === examId);
+        if (match) {
+          setResultId(match._id);
+        }
+      } catch (error) {
+        console.error('Error resolving exam attempt:', error);
+      }
+    };
+
+    fetchLatestResultId();
+  }, [resultId, examId]);
 
   // Fetch coding questions when component mounts
   useEffect(() => {
@@ -151,7 +178,7 @@ export default function Coder() {
     }
     try {
       const response = await axiosInstance.post(apiUrl, { code }, { withCredentials: true });
-      return { output: response.data, error: null };
+      return { output: response.data.output || '', error: response.data.error || null };
     } catch (error) {
       return { output: '', error: 'Error running code.' };
     }
@@ -205,12 +232,19 @@ export default function Coder() {
   };
 
   const submitAllQuestions = async () => {
+    if (!resultId) {
+      throw new Error('Could not identify your exam attempt. Please restart the exam.');
+    }
+
     for (const q of questions) {
       const answer = answers[q._id];
       if (!answer) continue;
 
+      // JS/TS are graded here in the browser and the counts are reported to
+      // the backend as a claim to check. Every other language has no
+      // client-side interpreter, so the backend grades it authoritatively
+      // against question.testCases - nothing to compute here for those.
       const summary = await gradeAgainstHiddenTests(q, answer);
-      const status = summary ? (summary.passed === summary.total ? 'passed' : 'failed') : 'pending';
 
       if (q._id === activeQuestionId && summary) {
         setHiddenTestSummary(summary);
@@ -218,7 +252,14 @@ export default function Coder() {
 
       await axiosInstance.post(
         '/api/coding/submit',
-        { code: answer.code, language: answer.language, questionId: q._id, status },
+        {
+          code: answer.code,
+          language: answer.language,
+          questionId: q._id,
+          resultId,
+          testCasesPassed: summary?.passed,
+          testCasesTotal: summary?.total,
+        },
         { withCredentials: true },
       );
     }
@@ -244,6 +285,7 @@ export default function Coder() {
           username: userInfo.name,
           email: userInfo.email,
           examId,
+          resultId,
 
           noFaceCount: Number(logSnapshot.noFaceCount || 0),
           multipleFaceCount: Number(logSnapshot.multipleFaceCount || 0),
@@ -251,6 +293,9 @@ export default function Coder() {
           prohibitedObjectCount: Number(logSnapshot.prohibitedObjectCount || 0),
           tabSwitchCount: currentSwitches,
           screenshotAttemptCount: Number(logSnapshot.screenshotAttemptCount || 0),
+          identityMismatchCount: Number(logSnapshot.identityMismatchCount || 0),
+          screenShareViolationCount: Number(logSnapshot.screenShareViolationCount || 0),
+          screenShareGranted: Boolean(logSnapshot.screenShareGranted),
 
           screenshots: [...(logSnapshot.screenshots ?? [])],
         };
@@ -290,6 +335,7 @@ export default function Coder() {
         username: userInfo.name,
         email: userInfo.email,
         examId,
+        resultId,
 
         noFaceCount: Number(logSnapshot.noFaceCount || 0),
         multipleFaceCount: Number(logSnapshot.multipleFaceCount || 0),
@@ -297,6 +343,9 @@ export default function Coder() {
         prohibitedObjectCount: Number(logSnapshot.prohibitedObjectCount || 0),
         tabSwitchCount: currentSwitches,
         screenshotAttemptCount: Number(logSnapshot.screenshotAttemptCount || 0),
+        identityMismatchCount: Number(logSnapshot.identityMismatchCount || 0),
+        screenShareViolationCount: Number(logSnapshot.screenShareViolationCount || 0),
+        screenShareGranted: Boolean(logSnapshot.screenShareGranted),
 
         screenshots: [...(logSnapshot.screenshots ?? [])],
       };
@@ -313,9 +362,13 @@ export default function Coder() {
 
   const isStudent = userInfo && userInfo.role === 'student';
 
+  // Single source of truth for ending the exam once the combined warning
+  // total exceeds the limit - see useWarningAutoSubmit.
+  useWarningAutoSubmit(handleAutoSubmit);
+
   return (
     <Box sx={{ p: 3, height: '100vh', display: 'flex', flexDirection: 'column' }}>
-      {isStudent && <ProctoringEnforcer onAutoSubmit={handleAutoSubmit} />}
+      {isStudent && <ProctoringEnforcer />}
       {isLoading ? (
         <Box display="flex" justifyContent="center" alignItems="center" flex={1}>
           <CircularProgress />
@@ -454,7 +507,8 @@ export default function Coder() {
                 </FormControl>
                 {!isBrowserExecutable(activeAnswer.language) && (
                   <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
-                    Test case checking is only available for JavaScript/TypeScript.
+                    Live pass/fail preview isn't available for this language, but your final
+                    submission will still be graded against all hidden test cases.
                   </Typography>
                 )}
               </Box>

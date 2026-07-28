@@ -5,9 +5,10 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
+    "dev:cert": "node scripts/generate-dev-cert.js",
     "server": "nodemon backend/server.js",
     "client": "npm start --prefix frontend",
-    "dev": "concurrently \" npm run server \" \" npm run client \""
+    "dev": "node scripts/generate-dev-cert.js && concurrently \" npm run server \" \" npm run client \""
   },
   "type": "module",
   "author": "",

@@ -11,12 +11,13 @@ import {
   Chip,
 } from '@mui/material';
 import { Code2, ClipboardCheck, ShieldAlert } from 'lucide-react';
-import { useNavigate, useParams } from 'react-router';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { useSelector } from 'react-redux';
 import { useCheatingLog } from 'src/context/CheatingLogContext';
 import { useSaveCheatingLogMutation } from 'src/slices/cheatingLogApiSlice';
 import { toast } from 'react-toastify';
 import ProctoringEnforcer from '../../components/ProctoringEnforcer';
+import { useWarningAutoSubmit } from 'src/hooks/useWarningAutoSubmit';
 import PageContainer from 'src/components/container/PageContainer';
 
 const INSTRUCTIONS = [
@@ -33,6 +34,7 @@ const INSTRUCTIONS = [
 const CodeDetailsMore = () => {
   const [certify, setCertify] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
   const handleCertifyChange = () => {
     setCertify(!certify);
   };
@@ -54,6 +56,7 @@ const CodeDetailsMore = () => {
         username: userInfo.name,
         email: userInfo.email,
         examId: examId,
+        resultId: location.state?.resultId ?? null,
         noFaceCount: parseInt(cheatingLog.noFaceCount) || 0,
         multipleFaceCount: parseInt(cheatingLog.multipleFaceCount) || 0,
         cellPhoneCount: parseInt(cheatingLog.cellPhoneCount) || 0,
@@ -72,12 +75,19 @@ const CodeDetailsMore = () => {
   };
 
   function handleCodeTest() {
-    navigate(`/exam/${examId}/code`);
+    // Forward the resultId from the MCQ round so coding submissions land on
+    // the correct attempt (Coder.jsx also falls back to looking it up itself
+    // if this state was lost, e.g. from a page refresh here).
+    navigate(`/exam/${examId}/code`, { state: { resultId: location.state?.resultId ?? null } });
   }
+
+  // Single source of truth for ending the exam once the combined warning
+  // total exceeds the limit - see useWarningAutoSubmit.
+  useWarningAutoSubmit(handleAutoSubmit);
 
   return (
     <Box maxWidth="820px" mx="auto" px={2} py={4}>
-      {isStudent && <ProctoringEnforcer onAutoSubmit={handleAutoSubmit} />}
+      {isStudent && <ProctoringEnforcer />}
       <Card elevation={2} sx={{ borderRadius: '16px' }}>
         <CardContent sx={{ p: 4 }}>
           <Stack direction="row" spacing={2} alignItems="center" mb={2}>

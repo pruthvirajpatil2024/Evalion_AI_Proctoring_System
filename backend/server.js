@@ -8,21 +8,35 @@ import userRoutes from "./routes/userRoutes.js";
 import codingRoutes from "./routes/codingRoutes.js";
 import resultRoutes from "./routes/resultRoutes.js";
 import CheatingLog from "./models/cheatingLogModel.js";
-import { exec } from "child_process";
-import fs from "fs";
-import { writeFileSync } from "fs";
+import { runOnce } from "./utils/codeRunner.js";
+import { getLikelyLanIp } from "./utils/networkIp.js";
 import path from "path";
 import cors from "cors";
 import { createServer } from "http";
+import { createServer as createHttpsServer } from "https";
 import { Server } from "socket.io";
-import os from "os";
+import fs from "fs";
 
 dotenv.config();
 connectDB();
 const app = express();
 const port = process.env.PORT || 5000;
 
-const server = createServer(app);
+// Local dev HTTPS: mobile browsers only grant camera/screen-share access on a
+// secure context (HTTPS or localhost) - a phone hitting this server's plain
+// HTTP LAN address never qualifies, forcing a manual chrome://flags workaround.
+// If `scripts/generate-dev-cert.js` has produced a self-signed cert, serve
+// over HTTPS instead so that workaround isn't needed. Falls back to plain
+// HTTP unchanged (as before) if no cert is present - e.g. machines without
+// openssl, or production environments that terminate TLS elsewhere.
+const CERT_PATH = path.join(process.cwd(), "certs", "dev-cert.pem");
+const KEY_PATH = path.join(process.cwd(), "certs", "dev-key.pem");
+const hasCerts = fs.existsSync(CERT_PATH) && fs.existsSync(KEY_PATH);
+
+const server = hasCerts
+  ? createHttpsServer({ key: fs.readFileSync(KEY_PATH), cert: fs.readFileSync(CERT_PATH) }, app)
+  : createServer(app);
+
 const io = new Server(server, {
   cors: {
     origin: "*",
@@ -46,37 +60,8 @@ app.use(cookieParser());
 
 // Endpoint to get the server's local IP address - used to build the QR code URL
 // for mobile pairing, so it must be an IP a phone on the same WiFi can actually reach.
-// Picking "the first non-internal IPv4 interface" is unreliable on dev machines with
-// VirtualBox/Docker/Hyper-V/WSL/VPNs installed, since those add virtual adapters that
-// often get enumerated before the real WiFi/Ethernet one and aren't reachable from
-// other devices. Score candidates instead: prefer Wi-Fi-named adapters, avoid known
-// virtual-adapter IP ranges (VirtualBox host-only defaults to 192.168.56.0/24, Docker
-// and Hyper-V commonly use 172.16.0.0/12).
-const WIFI_NAME_PATTERN = /wi-?fi|wlan|wireless/i;
-const VIRTUAL_ADAPTER_NAME_PATTERN = /virtualbox|vmware|hyper-v|vethernet|docker|wsl|loopback|tailscale|zerotier|tap-|ppp|virtual/i;
-const VIRTUAL_ADAPTER_IP_PATTERN = /^192\.168\.56\.\d{1,3}$|^192\.168\.99\.\d{1,3}$|^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/;
-
-const scoreNetworkInterface = ({ name, address }) => {
-  if (WIFI_NAME_PATTERN.test(name)) return 0; // most likely the real, phone-reachable network
-  if (VIRTUAL_ADAPTER_NAME_PATTERN.test(name) || VIRTUAL_ADAPTER_IP_PATTERN.test(address)) return 2; // VirtualBox/Docker/etc
-  return 1; // regular Ethernet or unrecognized - plausible but not preferred over Wi-Fi
-};
-
 app.get("/api/network-ip", (req, res) => {
-  const interfaces = os.networkInterfaces();
-  const candidates = [];
-
-  for (const [name, addrs] of Object.entries(interfaces)) {
-    for (const iface of addrs) {
-      if (iface.family === "IPv4" && !iface.internal) {
-        candidates.push({ name, address: iface.address });
-      }
-    }
-  }
-
-  candidates.sort((a, b) => scoreNetworkInterface(a) - scoreNetworkInterface(b));
-
-  res.json({ ip: candidates[0] ? candidates[0].address : "localhost" });
+  res.json({ ip: getLikelyLanIp() });
 });
 
 // Socket.io connection handling
@@ -133,42 +118,34 @@ io.on("connection", (socket) => {
   });
 });
 
-app.post("/run-python", (req, res) => {
-  const { code } = req.body; // Get Python code from request body
-  writeFileSync("script.py", code); // Write code to script.py file
-
-  exec("python script.py", (error, stdout, stderr) => {
-    if (error) {
-      res.send(`Error is: ${stderr}`); // Send error message if any
-    } else {
-      res.send(stdout); // Send output of the Python script
-    }
+// Freeform "Run Code" preview execution (not grading - see codingController's
+// submitCodingAnswer for authoritative server-side test-case grading). Each
+// call runs in its own temp directory with an enforced timeout, so
+// concurrent students no longer race on shared script.py/Main.java files.
+app.post("/run-python", async (req, res) => {
+  const { code } = req.body;
+  const { stdout, stderr, timedOut, exitCode } = await runOnce("python", code);
+  res.json({
+    output: stdout,
+    error: timedOut ? "Execution timed out." : exitCode !== 0 ? stderr : null,
   });
 });
 
-app.post("/run-javascript", (req, res) => {
-  const { code } = req.body; // Get JavaScript code from request body
-  writeFileSync("script.js", code); // Write code to script.js file
-
-  exec("node script.js", (error, stdout, stderr) => {
-    if (error) {
-      res.send(`Error: ${stderr}`); // Send error message if any
-    } else {
-      res.send(stdout); // Send output of the JavaScript code
-    }
+app.post("/run-javascript", async (req, res) => {
+  const { code } = req.body;
+  const { stdout, stderr, timedOut, exitCode } = await runOnce("javascript", code);
+  res.json({
+    output: stdout,
+    error: timedOut ? "Execution timed out." : exitCode !== 0 ? stderr : null,
   });
 });
 
-app.post("/run-java", (req, res) => {
-  const { code } = req.body; // Get Java code from request body
-  writeFileSync("Main.java", code); // Write code to Main.java file
-
-  exec("javac Main.java && java Main", (error, stdout, stderr) => {
-    if (error) {
-      res.send(`Error: ${stderr}`); // Send error message if any
-    } else {
-      res.send(stdout); // Send output of the Java program
-    }
+app.post("/run-java", async (req, res) => {
+  const { code } = req.body;
+  const { stdout, stderr, timedOut, exitCode } = await runOnce("java", code);
+  res.json({
+    output: stdout,
+    error: timedOut ? "Execution timed out." : exitCode !== 0 ? stderr : null,
   });
 });
 
@@ -203,7 +180,8 @@ app.use(errorHandler);
 
 // Server
 server.listen(port, "0.0.0.0", () => {
-  console.log(`server is running on http://localhost:${port}`);
+  const protocol = hasCerts ? "https" : "http";
+  console.log(`server is running on ${protocol}://localhost:${port}${hasCerts ? " (HTTPS dev cert active)" : ""}`);
 });
 
 // Todos:

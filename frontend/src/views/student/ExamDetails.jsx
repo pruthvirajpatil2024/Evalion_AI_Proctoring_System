@@ -31,6 +31,7 @@ import { useSelector } from 'react-redux';
 import { QRCodeSVG } from 'qrcode.react';
 import io from 'socket.io-client';
 import PageContainer from 'src/components/container/PageContainer';
+import { getSocketHost } from 'src/utils/socketHost';
 
 const INSTRUCTIONS = [
   <>This practice test consists of only <strong>MCQ questions</strong>, followed by a coding round.</>,
@@ -96,7 +97,7 @@ const DescriptionAndInstructions = () => {
     setPairingOpen(true);
 
     // Initialize Socket.io connection for pairing
-    const socketHost = `http://${window.location.hostname}:5000`;
+    const socketHost = getSocketHost();
     console.log('Connecting to socket for pairing:', socketHost);
     const socket = io(socketHost, {
       transports: ['websocket', 'polling']
@@ -294,7 +295,7 @@ const DescriptionAndInstructions = () => {
                 sx={{ display: 'inline-block' }}
               >
                 <QRCodeSVG
-                  value={`http://${localIp || window.location.hostname}:3000/mobile-proctor/${sessionId}`}
+                  value={`${window.location.protocol}//${localIp || window.location.hostname}:3000/mobile-proctor/${sessionId}`}
                   size={200}
                 />
               </Box>
@@ -322,7 +323,7 @@ const DescriptionAndInstructions = () => {
           <Stack direction="row" spacing={0.5} justifyContent="center" alignItems="center" color="text.secondary">
             <QrCode size={14} />
             <Typography variant="caption" sx={{ wordBreak: 'break-all' }}>
-              http://{localIp || window.location.hostname}:3000/mobile-proctor/{sessionId}
+              {window.location.protocol}//{localIp || window.location.hostname}:3000/mobile-proctor/{sessionId}
             </Typography>
           </Stack>
         </DialogContent>

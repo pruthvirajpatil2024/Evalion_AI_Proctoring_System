@@ -55,8 +55,11 @@ const StudentDashboard = () => {
     );
   }
 
-  const attemptedExamIds = new Set(results.map((r) => r.examId?._id || r.examId));
-  const availableExams = exams.filter((exam) => !attemptedExamIds.has(exam.examId));
+  // "Available" means attempts remain, not "never attempted" - a student with
+  // e.g. 2/11 attempts used should still see the exam as available.
+  const availableExams = exams.filter(
+    (exam) => (exam.attemptsCount || 0) < (exam.attemptsAllowed || 1),
+  );
   // Only results the teacher has published carry score data - exclude pending ones
   // from the average so they don't drag it down as fake zeros.
   const publishedResults = results.filter((r) => r.showToStudent);
